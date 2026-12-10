@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pelatih AI</title>
+<style>
+:root{--bg:#0d1117;--panel:rgba(14,20,30,.78);--line:rgba(255,255,255,.14);--tx:#f2f5f8;--mut:#9aa7b5;--ok:#b6f24a;--mid:#ffc23d;--bad:#ff5a4d}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:var(--bg);color:var(--tx);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+#stage{position:fixed;inset:0}
+video,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.mirror{transform:scaleX(-1)}
+#hud{position:absolute;left:10px;right:10px;top:calc(10px + env(safe-area-inset-top,0px));display:grid;grid-template-columns:repeat(4,1fr);background:var(--panel);border:1px solid var(--line);border-radius:14px;backdrop-filter:blur(8px)}
+#hud div{padding:9px 10px;border-left:1px solid var(--line)}
+#hud div:first-child{border-left:0}
+#hud small{display:block;font-size:11px;color:var(--mut);margin-bottom:2px}
+#hud b{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}
+#coach{position:absolute;left:10px;right:10px;bottom:calc(168px + env(safe-area-inset-bottom,0px));padding:12px 14px;border-radius:14px;background:var(--panel);border:1px solid var(--line);font-size:17px;font-weight:600;line-height:1.3;backdrop-filter:blur(8px)}
+#rpe{position:absolute;left:10px;right:10px;bottom:calc(104px + env(safe-area-inset-bottom,0px));padding:8px 14px 10px;border-radius:14px;background:var(--panel);border:1px solid var(--line);backdrop-filter:blur(8px)}
+#rpe .r{display:flex;justify-content:space-between;font-size:13px;color:var(--mut);margin-bottom:6px}
+#rpe .r b{color:var(--tx)}
+#bar{height:5px;border-radius:3px;background:linear-gradient(90deg,var(--ok),var(--mid),var(--bad));position:relative;opacity:.9}
+#bar i{position:absolute;top:-4px;width:3px;height:13px;background:#fff;border-radius:2px;left:0;transition:left .3s}
+#ctl{position:absolute;left:0;right:0;bottom:0;padding:10px 10px calc(10px + env(safe-area-inset-bottom,0px));display:flex;gap:8px;align-items:center;background:linear-gradient(transparent,rgba(0,0,0,.75) 40%)}
+select,input,button{font:inherit;color:var(--tx);background:rgba(30,40,55,.9);border:1px solid var(--line);border-radius:12px;padding:12px;min-height:48px}
+select{flex:1;min-width:0}
+input{width:78px;text-align:center}
+button{cursor:pointer;padding:12px 14px}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--ok);outline-offset:2px}
+#go{background:var(--ok);color:#12200a;font-weight:700;border:0;min-width:88px}
+#go.stop{background:var(--bad);color:#fff}
+#msg{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:30px;background:rgba(13,17,23,.92)}
+#msg h1{font-size:26px}
+#msg p{color:var(--mut);max-width:34ch;line-height:1.45}
+#sum{position:absolute;inset:0;overflow:auto;padding:calc(20px + env(safe-area-inset-top,0px)) 16px 24px;background:rgba(13,17,23,.96);display:none}
+#sum h2{font-size:22px;margin-bottom:14px}
+#sum dl{display:grid;grid-template-columns:1fr auto;gap:10px 14px;margin-bottom:16px}
+#sum dt{color:var(--mut)}
+#sum dd{font-weight:700;text-align:right}
+#sum .rec{padding:14px;border:1px solid var(--line);border-radius:14px;line-height:1.45;margin-bottom:16px}
+#sum button{width:100%}
+.hide{display:none!important}
+@media (min-width:700px){#stage{max-width:520px;margin:0 auto}}
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="v" playsinline muted></video>
+  <canvas id="c"></canvas>
+  <div id="hud">
+    <div><small>Rep</small><b id="hRep">0</b></div>
+    <div><small>Skor terakhir</small><b id="hScore">–</b></div>
+    <div><small>Beban</small><b id="hLoad">20 kg</b></div>
+    <div><small>Sudut</small><b id="hAng">–</b></div>
+  </div>
+  <div id="coach">Pilih gerakan, atur beban, lalu tekan Mulai.</div>
+  <div id="rpe"><div class="r"><span>RPE perkiraan (dari tempo)</span><b id="rpeVal">–</b></div><div id="bar"><i id="mark"></i></div></div>
+  <div id="ctl">
+    <select id="ex" aria-label="Gerakan">
+      <option value="squat">Squat</option>
+      <option value="pushup">Push-up</option>
+      <option value="curl">Bicep curl</option>
+    </select>
+    <input id="kg" type="number" inputmode="decimal" min="0" max="500" step="2.5" value="20" aria-label="Beban dalam kg">
+    <button id="flip" aria-label="Ganti kamera">⟲</button>
+    <button id="mute" aria-label="Suara pelatih">🔊</button>
+    <button id="go">Mulai</button>
+  </div>
+  <div id="msg"><h1>Pelatih AI</h1><p id="msgT">Menyiapkan kamera dan model pelacak gerakan. Butuh koneksi internet dan izin kamera.</p></div>
+  <div id="sum"></div>
+</div>
+
+<script type="module">
+import {PoseLandmarker,FilesetResolver} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+const $=id=>document.getElementById(id);
+const v=$('v'),cv=$('c'),ctx=cv.getContext('2d');
+let landmarker,stream,facing='user',running=false,voice=true,lastT=-1;
+
+// ---------- konfigurasi gerakan ----------
+const EX={
+  squat:{nama:'Squat',down:100,up:160,target:95,
+    depth:'Turun lebih dalam, paha sejajar lantai.',tegak:'Dada tegak, punggung jangan condong.'},
+  pushup:{nama:'Push-up',down:95,up:155,target:90,
+    depth:'Turun lebih dalam, dada dekat lantai.',tegak:'Badan lurus, pinggul jangan turun.'},
+  curl:{nama:'Bicep curl',down:60,up:150,target:50,
+    depth:'Angkat sampai siku menekuk penuh.',tegak:'Siku tetap di samping, jangan ayun badan.'}
+};
+const SIDE=[{sh:11,el:13,wr:15,hip:23,kn:25,an:27},{sh:12,el:14,wr:16,hip:24,kn:26,an:28}];
+const LINKS=[[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28]];
+
+const P=(l)=>({x:l.x*cv.width,y:l.y*cv.height});
+const ang=(a,b,c)=>{const A=Math.atan2(a.y-b.y,a.x-b.x),C=Math.atan2(c.y-b.y,c.x-b.x);let d=Math.abs(A-C)*180/Math.PI;return d>180?360-d:d};
+const lean=(sh,hip)=>Math.atan2(Math.abs(sh.x-hip.x),Math.abs(sh.y-hip.y)+1e-6)*180/Math.PI;
+
+// ---------- state sesi ----------
+let S;
+function reset(){S={phase:'up',ang:null,min:999,tStart:0,tBot:0,post:{pen:0,msg:''},reps:[],worstPen:0}}
+reset();
+
+function mainAngle(L,k,ex){
+  const vis=SIDE.map(s=>ex==='squat'?(L[s.hip].visibility+L[s.kn].visibility+L[s.an].visibility):(L[s.sh].visibility+L[s.el].visibility+L[s.wr].visibility));
+  const s=SIDE[vis[0]>=vis[1]?0:1];
+  const q=Math.min(...(vis[0]>=vis[1]?[vis[0]]:[vis[1]]))/3;
+  let a,pen=0,msg='';
+  if(ex==='squat'){
+    a=ang(P(L[s.hip]),P(L[s.kn]),P(L[s.an]));
+    const ln=lean(P(L[s.sh]),P(L[s.hip]));
+    if(ln>55){pen=Math.min(30,(ln-55)*1.2);msg=EX.squat.tegak}
+  }else if(ex==='pushup'){
+    a=ang(P(L[s.sh]),P(L[s.el]),P(L[s.wr]));
+    const body=ang(P(L[s.sh]),P(L[s.hip]),P(L[s.an]));
+    if(body<160){pen=Math.min(30,(160-body)*1.5);msg=EX.pushup.tegak}
+  }else{
+    a=ang(P(L[s.sh]),P(L[s.el]),P(L[s.wr]));
+    const sw=ang(P(L[s.hip]),P(L[s.sh]),P(L[s.el]));
+    if(sw>25){pen=Math.min(30,(sw-25)*1.2);msg=EX.curl.tegak}
+  }
+  return {a,pen,msg,q};
+}
+
+// ---------- logika rep & skor ----------
+function onFrame(L,t){
+  const cfg=EX[$('ex').value];
+  const m=mainAngle(L,0,$('ex').value);
+  if(m.q<.5){say('Tubuh belum terlihat penuh. Mundur dan atur kamera.',false);return}
+  S.ang=S.ang==null?m.a:S.ang*.6+m.a*.4;
+  $('hAng').textContent=Math.round(S.ang)+'°';
+
+  if(S.phase==='up'&&S.ang<cfg.up-10){S.phase='down';S.min=S.ang;S.tStart=t;S.tBot=t;S.post={pen:m.pen,msg:m.msg}}
+  else if(S.phase==='down'){
+    if(S.ang<S.min){S.min=S.ang;S.tBot=t;if(m.pen>=S.post.pen)S.post={pen:m.pen,msg:m.msg}}
+    if(S.ang>cfg.up)finishRep(cfg,t);
+  }
+}
+
+function finishRep(cfg,t){
+  S.phase='up';
+  if(S.min>cfg.down){S.min=999;return} // gerakan terlalu dangkal, tidak dihitung
+  const turun=(S.tBot-S.tStart)/1000,naik=(t-S.tBot)/1000;
+  const depth=Math.max(0,50-Math.max(0,S.min-cfg.target)*1.2);
+  const post=30-S.post.pen;
+  const total=turun+naik;
+  const tempo=total>=2?20:total>=1.2?14:total>=.8?8:3;
+  const skor=Math.round(Math.max(0,Math.min(100,depth+post+tempo)));
+  let tip='Bagus, pertahankan.';
+  if(S.min>cfg.target+8)tip=cfg.depth;
+  else if(S.post.pen>8)tip=S.post.msg;
+  else if(turun<.8)tip='Turun lebih pelan, kontrol 2 detik.';
+  S.reps.push({skor,naik,turun,min:S.min,tip});
+  const n=S.reps.length,r=S.reps[n-1];
+  $('hRep').textContent=n;
+  const hs=$('hScore');hs.textContent=skor;hs.style.color=skor>=85?'var(--ok)':skor>=65?'var(--mid)':'var(--bad)';
+  updRPE();
+  const sk=S.reps.map(x=>x.skor);
+  let fatigue=n>=3&&sk[n-1]<sk[n-2]&&sk[n-2]<sk[n-3]&&sk[n-3]-sk[n-1]>=10;
+  let line=`Rep ${n} | Skor ${skor} | ${tip}`;
+  let spoken=tip;
+  if(skor<60){line=`Rep ${n} | Skor ${skor} | BERHENTI. Form buruk, istirahat dulu.`;spoken='Berhenti. Form kamu sudah buruk, istirahat dulu.';$('coach').style.color='var(--bad)'}
+  else if(fatigue){line+=' | Tanda lelah: skor turun terus.';spoken+=' Kamu mulai lelah.';$('coach').style.color='var(--mid)'}
+  else $('coach').style.color='';
+  $('coach').textContent=line;
+  say(spoken,true);
+  S.min=999;
+}
+
+function updRPE(){
+  const R=S.reps,n=R.length;
+  if(n<2){return}
+  const base=R.slice(0,2).reduce((a,x)=>a+x.naik,0)/2,bs=R.slice(0,2).reduce((a,x)=>a+x.skor,0)/2;
+  const last=R[n-1];
+  const slow=Math.max(0,last.naik/Math.max(base,.3)-1);
+  const drop=Math.max(0,bs-last.skor);
+  last.rpe=Math.max(1,Math.min(10,Math.round((5+slow*8+drop/12)*10)/10));
+  $('rpeVal').textContent='~'+last.rpe;
+  $('mark').style.left=`calc(${(last.rpe-1)/9*100}% - 1px)`;
+}
+
+// ---------- suara ----------
+let lastSpeak=0;
+function say(txt,force){
+  if(!voice||!('speechSynthesis' in window))return;
+  const now=Date.now();if(!force&&now-lastSpeak<6000)return;
+  lastSpeak=now;speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(txt);u.lang='id-ID';u.rate=1.05;speechSynthesis.speak(u);
+}
+
+// ---------- gambar kerangka ----------
+function draw(L){
+  ctx.clearRect(0,0,cv.width,cv.height);
+  ctx.lineWidth=4;ctx.strokeStyle='rgba(150,240,120,.9)';ctx.fillStyle='#ffa21f';
+  for(const [a,b] of LINKS){
+    if(L[a].visibility<.4||L[b].visibility<.4)continue;
+    const p=P(L[a]),q=P(L[b]);ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);ctx.stroke();
+  }
+  for(const i of [11,12,13,14,15,16,23,24,25,26,27,28]){
+    if(L[i].visibility<.4)continue;const p=P(L[i]);ctx.beginPath();ctx.arc(p.x,p.y,5,0,7);ctx.fill();
+  }
+}
+
+function loop(){
+  if(!running)return;
+  if(v.readyState>=2&&v.currentTime!==lastT){
+    lastT=v.currentTime;
+    if(cv.width!==v.videoWidth){cv.width=v.videoWidth;cv.height=v.videoHeight}
+    const res=landmarker.detectForVideo(v,performance.now());
+    if(res.landmarks&&res.landmarks[0]){draw(res.landmarks[0]);onFrame(res.landmarks[0],performance.now())}
+    else{ctx.clearRect(0,0,cv.width,cv.height)}
+  }
+  requestAnimationFrame(loop);
+}
+
+// ---------- kamera & model ----------
+async function startCam(){
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:960},height:{ideal:1280}},audio:false});
+  v.srcObject=stream;await v.play();
+  [v,cv].forEach(e=>e.classList.toggle('mirror',facing==='user'));
+}
+
+async function init(){
+  try{
+    await startCam();
+    const fs=await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+    const url="https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task";
+    try{landmarker=await PoseLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:url,delegate:'GPU'},runningMode:'VIDEO',numPoses:1})}
+    catch(e){landmarker=await PoseLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:url,delegate:'CPU'},runningMode:'VIDEO',numPoses:1})}
+    $('msg').classList.add('hide');
+    running=true;loop();
+  }catch(e){
+    $('msgT').textContent='Gagal memulai: '+(e.message||e)+'. Pastikan izin kamera aktif, koneksi internet tersedia, dan halaman dibuka lewat https atau localhost.';
+  }
+}
+
+// ---------- kontrol ----------
+let active=false;
+$('go').onclick=()=>{
+  if(!active){
+    active=true;reset();$('go').textContent='Selesai';$('go').classList.add('stop');
+    $('hRep').textContent=0;$('hScore').textContent='–';$('hScore').style.color='';$('rpeVal').textContent='–';$('mark').style.left='0';
+    $('coach').style.color='';$('coach').textContent='Posisikan seluruh tubuh di kamera, lalu mulai bergerak.';
+    $('ex').disabled=true;
+  }else{
+    active=false;$('go').textContent='Mulai';$('go').classList.remove('stop');$('ex').disabled=false;
+    showSummary();
+  }
+};
+// hanya hitung saat sesi aktif
+const _onFrame=onFrame;
+onFrame=(L,t)=>{if(active)_onFrame(L,t);else{const m=mainAngle(L,0,$('ex').value);if(m.q>=.5)$('hAng').textContent=Math.round(m.a)+'°'}};
+
+$('kg').oninput=()=>{$('hLoad').textContent=($('kg').value||0)+' kg'};
+$('mute').onclick=()=>{voice=!voice;$('mute').textContent=voice?'🔊':'🔇';if(!voice)speechSynthesis.cancel()};
+$('flip').onclick=async()=>{facing=facing==='user'?'environment':'user';try{await startCam()}catch(e){}};
+
+function showSummary(){
+  const R=S.reps,el=$('sum');
+  el.style.display='block';
+  if(!R.length){el.innerHTML='<h2>Belum ada rep</h2><p style="color:var(--mut);margin-bottom:16px">Tidak ada gerakan penuh yang terdeteksi. Pastikan seluruh tubuh terlihat dari samping, lalu coba lagi.</p><button id="ok">Kembali</button>';$('ok').onclick=()=>el.style.display='none';return}
+  const avg=Math.round(R.reduce((a,x)=>a+x.skor,0)/R.length);
+  const best=R.reduce((a,x,i)=>x.skor>R[a].skor?i:a,0),worst=worst0(R);
+  const rp=R.filter(x=>x.rpe),rpe=rp.length?(rp.reduce((a,x)=>a+x.rpe,0)/rp.length).toFixed(1):null;
+  const half=Math.ceil(R.length/2),a1=R.slice(0,half).reduce((a,x)=>a+x.skor,0)/half,a2=R.slice(half).length?R.slice(half).reduce((a,x)=>a+x.skor,0)/R.slice(half).length:a1;
+  const tren=a2-a1<-5?'Menurun (kelelahan)':a2-a1>5?'Meningkat':'Stabil';
+  const kg=parseFloat($('kg').value)||0;
+  let rec;
+  if(avg<70||(rpe&&rpe>=9))rec=`Turunkan beban sekitar 5–10% (${(kg*.925).toFixed(1)} kg) dan fokus pada teknik.`;
+  else if(avg>=90&&(!rpe||rpe<=6))rec=`Naikkan beban 2,5–5% (${(kg*1.04).toFixed(1)} kg) pada set berikutnya.`;
+  else rec=`Pertahankan ${kg} kg dan coba tambah 1–2 rep sebelum menaikkan beban.`;
+  el.innerHTML=`<h2>Ringkasan set ${EX[$('ex').value].nama}</h2>
+  <dl><dt>Total rep</dt><dd>${R.length}</dd><dt>Skor rata-rata</dt><dd>${avg}</dd><dt>Tren skor</dt><dd>${tren}</dd>
+  <dt>Rep terbaik</dt><dd>#${best+1} (${R[best].skor})</dd><dt>Rep terburuk</dt><dd>#${worst+1} (${R[worst].skor})</dd>
+  <dt>RPE rata-rata (perkiraan)</dt><dd>${rpe?'~'+rpe:'–'}</dd></dl>
+  <p style="color:var(--mut);margin-bottom:6px">Catatan rep terburuk</p><p style="margin-bottom:16px">${R[worst].tip}</p>
+  <div class="rec"><b>Set berikutnya</b><br>${rec}</div>
+  <button id="ok">Tutup</button>`;
+  $('ok').onclick=()=>el.style.display='none';
+  say(`Set selesai. ${R.length} rep, skor rata-rata ${avg}.`,true);
+}
+function worst0(R){return R.reduce((a,x,i)=>x.skor<R[a].skor?i:a,0)}
+
+init();
+</script>
+</body>
+</html>
